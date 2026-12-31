@@ -1,8 +1,4 @@
 #!/bin/bash
-# Traefik Cert Dumper Install
-docker compose -f cert-dumper/docker-compose.yml up -d
-sleep 30
-
 #Installs DDNS container to add DNS entries into Cloudflare
 sb install ddns
 
@@ -22,22 +18,23 @@ sed -i "s/yourdomain.com/$domain/g" tactical-rmm/.env
 sed -i "s/username/$username/g" tactical-rmm/.env
 sed -i "s/password/$password/g" tactical-rmm/.env
 
-# Update values in cert.sh file
-sed -i "s/yourdomain.com/$domain/g" cert-dumper/cert.sh
+# Keep the certificate out of the .env file. Nginx would write it over the synced
+# certificate every time it starts, which brings an old certificate back.
+sed -i -e '/^CERT_PUB_KEY=/d;/^CERT_PRIV_KEY=/d' -e '$a\' tactical-rmm/.env
+printf 'CERT_PUB_KEY=\nCERT_PRIV_KEY=\n' >> tactical-rmm/.env
+chmod 600 tactical-rmm/.env
 
-# Update values in certsync docker compose file
-sed -i "s/yourdomain.com/$domain/g" certsync/docker-compose.yml
+# Copies the certificate from Traefik before nginx starts for the first time
+install -m 755 cert-sync/trmm-cert-sync.sh /usr/local/bin/trmm-cert-sync
+/usr/local/bin/trmm-cert-sync "$domain" || exit 1
 
 echo "Updated values:"
 cat tactical-rmm/.env
-cat cert-dumper/cert.sh
+cat /opt/tactical-rmm/tactical_data/certs/privkey.pem
 
 # Copies Traefik rules over for sub domain forwarding with nginx
 cp traefik/rmm.yml /opt/traefik/
 sed -i "s/yourdomain.com/$domain/g" /opt/traefik/rmm.yml
-
-# Updates .env file with exported cert information
-sh cert-dumper/cert.sh
 
 # Tactical-rmm docker compose install
 docker compose -f tactical-rmm/docker-compose.yml up -d
@@ -47,22 +44,21 @@ sleep 40
 dashdomain="dash.${domain}"
 sed -i "s/172.50.0.200/$dashdomain/g" /opt/tactical-rmm/mesh_data/config.json
 
-# Fix Permissions
+# Fix Permissions, only your account can read the data
 sudo chown -R $username:$username /opt/tactical-rmm/
-sudo chmod 755 -R /opt/tactical-rmm/
+sudo chmod -R u+rwX,go-rwx /opt/tactical-rmm/
 
 # Updates Mesh_data config.json file port number
 sed -i 's/:4443\b/:443/g' "/opt/tactical-rmm/mesh_data/config.json"
 
-# Creates CertSync container to update nginx certificates.
-docker compose -f certsync/docker-compose.yml up -d
+# Updates the certificate every day at 2am. Replaces the job from earlier installs
+# instead of adding another one.
+cron_job="0 2 * * * /usr/local/bin/trmm-cert-sync $domain >> /var/log/trmm-cert-sync.log 2>&1"
+(crontab -l 2>/dev/null | grep -v -e 'label=certsync=true' -e 'trmm-cert-sync'; echo "$cron_job") | crontab -
 
-# Creates a cron job to run the container everyday at 2am
-# The cron job command
-cron_job="0 2 * * * /bin/bash -c 'container_id=\$(docker ps -aqf \"label=certsync=true\" --filter \"status=exited\"); if [ -n \"\$container_id\" ]; then docker start \$container_id; fi'"
-
-# Add the cron job to the crontab
-(crontab -l 2>/dev/null; echo "$cron_job") | crontab -
+# Removes the certificate containers from earlier installs
+old_containers=$(docker ps -aq --filter "label=certsync=true"; docker ps -aq --filter "label=com.docker.compose.project=cert-dumper")
+[ -n "$old_containers" ] && docker rm -f $old_containers
 
 # Restarts mesh central container
 docker restart trmm-meshcentral
@@ -125,11 +121,14 @@ EOF
 # Call the function to add tactical_update to .bashrc
 add_tactical_update_to_bashrc
 
-# Generate a random key for rustdesk
-RANDOM_KEY=$(head /dev/urandom | tr -dc A-Za-z0-9 | head -c 20)
-
-# Write the random key to .env file
-echo "SECRET_KEY=$RANDOM_KEY" > rustdesk/.env
+# Generate a random key for rustdesk, unless there already is one. A new key would
+# lock out every computer that was set up with the old one.
+RUSTDESK_KEY=$(docker inspect hbbs --format '{{join .Config.Cmd " "}}' 2>/dev/null | sed -n 's/.*-k \([^ ]*\).*/\1/p')
+if [ -n "$RUSTDESK_KEY" ]; then
+    echo "SECRET_KEY=$RUSTDESK_KEY" > rustdesk/.env
+elif [ ! -s rustdesk/.env ]; then
+    echo "SECRET_KEY=$(head /dev/urandom | tr -dc A-Za-z0-9 | head -c 20)" > rustdesk/.env
+fi
 
 #Install rustdesk Containers
 docker compose -f rustdesk/docker-compose.yml up -d

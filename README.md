@@ -6,15 +6,17 @@ Run the install.sh file
 
 ```sudo bash install.sh```
 
-The script will then create the cert dumper container and start converting the acme.json located at /opt/treafik/acme.json
+The script will grab the domain, username, and password for your system from /srv/git/saltbox/accounts.yml
 
-upon converting the certs it will wait for 30 seconds to ensure the files are generated and then copy the domain cert data to the .env file
-
-The script will then grab the domain, username, and password for your system from /srv/git/saltbox/accounts.yml
+It then copies your domain certificate from /opt/traefik/acme.json for nginx to use.
 
 Finally the Tactical-RMM docker containers will be built out.
 
-another container called certsync will be created with a cron job to start it at 2am everyday to ensure that the ssl certs are updated in nginx.
+A cron job runs `trmm-cert-sync` at 2am every day. When Traefik has renewed the certificate, it copies the new one, reloads nginx and restarts mesh-central. The log is at /var/log/trmm-cert-sync.log. To run it by hand:
+
+```sudo trmm-cert-sync yourdomain.com```
+
+Leave CERT_PUB_KEY and CERT_PRIV_KEY blank in the .env file, otherwise nginx goes back to that certificate every time it restarts.
 
 Once the containers are built it will update the mesh-central config file and restart the container.
 
