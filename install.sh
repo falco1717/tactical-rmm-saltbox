@@ -121,15 +121,32 @@ EOF
 # Call the function to add tactical_update to .bashrc
 add_tactical_update_to_bashrc
 
-# Generate a random key for rustdesk, unless there already is one. A new key would
-# lock out every computer that was set up with the old one.
+# RustDesk signs each computer's identity with the key pair in /opt/rustdesk, and sessions
+# are only encrypted when clients can check that signature. "_" tells it to use the pair,
+# and to create one on the first start. A phrase as the key works, but without encryption.
+# A server that already runs keeps its key: a new one locks out every computer that was
+# set up with the old one.
 RUSTDESK_KEY=$(docker inspect hbbs --format '{{join .Config.Cmd " "}}' 2>/dev/null | sed -n 's/.*-k \([^ ]*\).*/\1/p')
 if [ -n "$RUSTDESK_KEY" ]; then
     echo "SECRET_KEY=$RUSTDESK_KEY" > rustdesk/.env
 elif [ ! -s rustdesk/.env ]; then
-    echo "SECRET_KEY=$(head /dev/urandom | tr -dc A-Za-z0-9 | head -c 20)" > rustdesk/.env
+    echo "SECRET_KEY=_" > rustdesk/.env
 fi
+chmod 600 rustdesk/.env
 
 #Install rustdesk Containers
 docker compose -f rustdesk/docker-compose.yml up -d
 
+# Exports the databases every day at 2:40am, before the nightly Saltbox backup of /opt
+install -m 755 backup/trmm-backup.sh /usr/local/bin/trmm-backup
+backup_job="40 2 * * * /usr/local/bin/trmm-backup $(pwd) >> /var/log/trmm-backup.log 2>&1"
+(crontab -l 2>/dev/null | grep -v 'trmm-backup'; echo "$backup_job") | crontab -
+
+# Shows the key to enter in the RustDesk clients
+if grep -qx 'SECRET_KEY=_' rustdesk/.env; then
+    for _ in $(seq 30); do [ -s /opt/rustdesk/id_ed25519.pub ] && break; sleep 1; done
+    echo "RustDesk key for the clients: $(cat /opt/rustdesk/id_ed25519.pub)"
+else
+    echo "WARNING: RustDesk uses a phrase as its key, so sessions are NOT encrypted."
+    echo "See \"RustDesk encryption\" in the README to switch to a real key."
+fi
