@@ -37,12 +37,16 @@ cp traefik/rmm.yml /opt/traefik/
 sed -i "s/yourdomain.com/$domain/g" /opt/traefik/rmm.yml
 
 # Tactical-rmm docker compose install
-docker compose -f tactical-rmm/docker-compose.yml up -d
+for folder in tactical_data postgres_data mongo_data mesh_data redis_data; do
+    [ -d "/opt/tactical-rmm/$folder" ] || install -d -o 1000 -g 1000 "/opt/tactical-rmm/$folder"
+done
+(cd tactical-rmm && docker compose up -d)
 sleep 40
 
-# Updates mesh_data config.json file domain entries
+# MeshCentral reads the public certificate from Traefik. Only certUrl changes: tlsOffload has
+# to stay the address of nginx, or MeshCentral logs that address for every visitor.
 dashdomain="dash.${domain}"
-sed -i "s/172.50.0.200/$dashdomain/g" /opt/tactical-rmm/mesh_data/config.json
+sed -i "/\"certUrl\"/s/172.50.0.200/$dashdomain/" /opt/tactical-rmm/mesh_data/config.json
 
 # Fix Permissions, only your account can read the data
 sudo chown -R $username:$username /opt/tactical-rmm/
@@ -63,63 +67,14 @@ old_containers=$(docker ps -aq --filter "label=certsync=true"; docker ps -aq --f
 # Restarts mesh central container
 docker restart trmm-meshcentral
 
-# Function to add tactical_update function to .bashrc
-add_tactical_update_to_bashrc() {
-    local BASHRC_FILE="/home/$username/.bashrc"
-
-    # Check if the .bashrc file exists for the user
-    if [ ! -f "$BASHRC_FILE" ]; then
-        echo ".bashrc file not found for user $username"
-        return 1
-    fi
-
-    # Check if the function already exists in .bashrc
-    if grep -q "tactical_update()" "$BASHRC_FILE"; then
-        echo "tactical_update function already exists in .bashrc"
-        return 0
-    fi
-
-    # Append the tactical_update function to .bashrc
-    cat <<'EOF' >> "$BASHRC_FILE"
-
-# Tactical updates #
-tactical_update() {
-    local DIR="/opt/tacticalrmm/tactical-rmm-saltbox/tactical-rmm"
-
-    # Check if the directory exists, if not create it
-    if [ ! -d "$DIR" ]; then
-        echo "Directory not found! Creating directory..."
-        sudo mkdir -p "$DIR" || { echo "Failed to create directory"; return 1; }
-    fi
-
-    cd "$DIR" || { echo "Failed to navigate to directory"; return 1; }
-
-    # Check if docker-compose.yml exists before attempting to move it
-    if [ -f docker-compose.yml ]; then
-        sudo mv docker-compose.yml docker-compose.yml.old || { echo "Failed to move docker-compose.yml"; return 1; }
-    else
-        echo "docker-compose.yml not found!"
-    fi
-
-    # Download the correct docker-compose.yml file
-    sudo wget https://raw.githubusercontent.com/falco1717/tactical-rmm-saltbox/main/tactical-rmm/docker-compose.yml -O docker-compose.yml || { echo "Failed to download docker-compose.yml"; return 1; }
-
-    # Pull the latest Docker images
-    sudo docker compose pull || { echo "docker compose pull failed"; return 1; }
-
-    # Shut down the current Docker containers
-    sudo docker compose down || { echo "docker compose down failed"; return 1; }
-
-    # Start the new Docker containers and remove orphan containers
-    sudo docker compose up -d --remove-orphans || { echo "docker compose up failed"; return 1; }
-}
-EOF
-
-    echo "Added tactical_update function to $BASHRC_FILE"
-}
-
-# Call the function to add tactical_update to .bashrc
-add_tactical_update_to_bashrc
+# Adds the tactical_update command. Earlier installs had it as a function in .bashrc, which
+# would be used instead.
+install -m 755 tactical-rmm/tactical-update.sh /usr/local/bin/tactical_update
+bashrc="/home/$username/.bashrc"
+if grep -q '^tactical_update() {' "$bashrc" 2>/dev/null; then
+    cp -p "$bashrc" "$bashrc.before-tactical-update"
+    sed -i -e '/^# Tactical updates #$/d' -e '/^tactical_update() {$/,/^}$/d' "$bashrc"
+fi
 
 # RustDesk signs each computer's identity with the key pair in /opt/rustdesk, and sessions
 # are only encrypted when clients can check that signature. "_" tells it to use the pair,

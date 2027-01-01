@@ -1,0 +1,81 @@
+# Saltbox changes to Tactical RMM's own compose.yaml. Docker Compose combines both files.
+#
+# compose.yaml is the official file, and tactical_update replaces it with every new
+# version. Make your own changes here, never there.
+
+x-diun: &diun
+  labels:
+    diun.enable: "true"
+
+networks:
+  proxy:
+    ipam: !override
+      driver: default
+      config:
+        - subnet: 172.50.0.0/24
+  saltbox:
+    external: true
+
+# Keeps the data in /opt/tactical-rmm, so the Saltbox backup includes it. The folders have
+# to exist. tactical_update stops when Tactical adds a volume that is not listed here.
+volumes:
+  tactical_data:
+    name: trmm_tactical_data
+    driver_opts: { type: none, o: bind, device: /opt/tactical-rmm/tactical_data }
+  postgres_data:
+    name: trmm_postgres_data
+    driver_opts: { type: none, o: bind, device: /opt/tactical-rmm/postgres_data }
+  mongo_data:
+    name: trmm_mongo_data
+    driver_opts: { type: none, o: bind, device: /opt/tactical-rmm/mongo_data }
+  mesh_data:
+    name: trmm_mesh_data
+    driver_opts: { type: none, o: bind, device: /opt/tactical-rmm/mesh_data }
+  redis_data:
+    name: trmm_redis_data
+    driver_opts: { type: none, o: bind, device: /opt/tactical-rmm/redis_data }
+
+services:
+  # Traefik has the web ports, and reaches nginx through the saltbox network
+  tactical-nginx:
+    <<: *diun
+    ports: !reset []
+    networks:
+      proxy:
+        ipv4_address: ${NGINX_HOST_IP}
+      saltbox:
+        aliases:
+          - ${APP_HOST}
+          - ${API_HOST}
+          - ${MESH_HOST}
+
+  tactical-meshcentral:
+    <<: *diun
+    environment:
+      NGINX_HOST_IP: ${NGINX_HOST_IP}
+      NGINX_HOST_PORT: ${NGINX_HOST_PORT}
+
+  # The data belongs to this user, and postgres needs to find it in /etc/passwd. Without
+  # nocopy, Docker gives an empty data folder to the user of the image on a new install.
+  tactical-postgres:
+    <<: *diun
+    user: ${DOCKER_USER}
+    volumes:
+      - /etc/passwd:/etc/passwd:ro
+      - { type: volume, source: postgres_data, target: /var/lib/postgresql/data, volume: { nocopy: true } }
+
+  tactical-redis:
+    <<: *diun
+    volumes:
+      - { type: volume, source: redis_data, target: /data, volume: { nocopy: true } }
+  tactical-init: *diun
+  tactical-nats: *diun
+  tactical-mongodb:
+    <<: *diun
+    volumes:
+      - { type: volume, source: mongo_data, target: /data/db, volume: { nocopy: true } }
+  tactical-frontend: *diun
+  tactical-backend: *diun
+  tactical-websockets: *diun
+  tactical-celery: *diun
+  tactical-celerybeat: *diun
