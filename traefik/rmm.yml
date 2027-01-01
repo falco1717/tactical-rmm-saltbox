@@ -20,7 +20,7 @@ http:
       service: "tactical-rmm"
       tls:
         options: securetls@file
-        certResolver: google
+        certResolver: cfdns
         domains:
           - main: "yourdomain.com"
             sans:
@@ -42,7 +42,7 @@ http:
       service: "tactical-mesh"
       tls:
         options: securetls@file
-        certResolver: google
+        certResolver: cfdns
         domains:
           - main: "yourdomain.com"
             sans:
@@ -68,7 +68,7 @@ http:
       service: "tactical-api"
       tls:
         options: securetls@file
-        certResolver: google
+        certResolver: cfdns
         domains:
           - main: "yourdomain.com"
             sans:

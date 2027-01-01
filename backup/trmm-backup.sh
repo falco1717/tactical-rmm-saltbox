@@ -9,9 +9,11 @@ set -euo pipefail
 umask 077
 
 REPO="${1:-/opt/tacticalrmm/tactical-rmm-saltbox}"
-DATA="/opt/tactical-rmm"
-RUSTDESK="/opt/rustdesk"
-DEST="/opt/tactical-backup"
+DATA="${TRMM_DATA:-/opt/tactical-rmm}"
+RUSTDESK="${TRMM_RUSTDESK:-/opt/rustdesk}"
+DEST="${TRMM_BACKUPS:-/opt/tactical-backup}"
+POSTGRES="${TRMM_POSTGRES:-trmm-postgres}"
+MONGODB="${TRMM_MONGODB:-trmm-mongodb}"
 KEEP=14
 
 log() { echo "$(date '+%F %T') $*"; }
@@ -24,8 +26,8 @@ work=$(mktemp -d "$DEST/.work.XXXXXX")
 trap 'code=$?; rm -rf "$work"; [ $code -eq 0 ] || log "FAILED, no backup was saved"' EXIT
 
 # Tactical RMM database
-docker exec trmm-postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$work/tactical.pgdump"
-docker exec -i trmm-postgres pg_restore -l < "$work/tactical.pgdump" > "$work/contents"
+docker exec "$POSTGRES" sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$work/tactical.pgdump"
+docker exec -i "$POSTGRES" pg_restore -l < "$work/tactical.pgdump" > "$work/contents"
 grep -q 'TABLE DATA public agents_agent ' "$work/contents" ||
     { log "The Tactical RMM export has no agents table"; exit 1; }
 
@@ -36,7 +38,7 @@ s = json.load(open(sys.argv[1]))["settings"]
 print(s.get("mongodb") or s.get("mongoDb") or "")' "$DATA/mesh_data/config.json")
 export MONGO_URI
 [ -n "$MONGO_URI" ] || { log "No database address in the MeshCentral config.json"; exit 1; }
-docker exec -e MONGO_URI trmm-mongodb sh -c 'mongodump --quiet --archive --gzip --uri "$MONGO_URI"' > "$work/meshcentral.mongo.gz"
+docker exec -e MONGO_URI "$MONGODB" sh -c 'mongodump --quiet --archive --gzip --uri "$MONGO_URI"' > "$work/meshcentral.mongo.gz"
 [ -s "$work/meshcentral.mongo.gz" ] && gzip -t "$work/meshcentral.mongo.gz" || { log "The MeshCentral export is damaged"; exit 1; }
 
 # Keys, certificates and settings. Agent installers are left out, they are downloaded again.
@@ -44,6 +46,7 @@ paths=()
 for p in "$DATA/mesh_data" "$DATA/tactical_data/certs" "$DATA/tactical_data/tmp/mesh_token" \
     "$DATA/tactical_data/reporting" "$DATA/tactical_data/api/tacticalrmm/local_settings.py" \
     "$RUSTDESK" "$REPO/tactical-rmm/.env" "$REPO/tactical-rmm/docker-compose.yml" \
+    "$REPO/tactical-rmm/compose.yaml" "$REPO/tactical-rmm/compose.override.yaml" \
     "$REPO/rustdesk/.env" "$REPO/rustdesk/docker-compose.yml"; do
     [ -e "$p" ] && paths+=("${p#/}")
 done

@@ -20,6 +20,43 @@ Leave CERT_PUB_KEY and CERT_PRIV_KEY blank in the .env file, otherwise nginx goe
 
 Once the containers are built it will update the mesh-central config file and restart the container.
 
+# The two compose files
+Tactical RMM runs from two files in the tactical-rmm folder, and Docker Compose combines them:
+
+* `compose.yaml` is Tactical's own file, unchanged. Every update replaces it, so don't edit it.
+* `compose.override.yaml` has only what Saltbox needs: no open ports because Traefik has them, the saltbox network, and the data in /opt/tactical-rmm. Make your own changes here.
+
+Nginx stays between Traefik and Tactical RMM, because Tactical uses it to serve its files and to connect the agents.
+
+# Updates
+```sudo tactical_update```
+
+This installs the newest Tactical RMM release. It first downloads Tactical's new compose.yaml and the images, checks that they fit compose.override.yaml, and saves a backup. Nothing is stopped if one of those fails. Then Tactical RMM is down for a few minutes, and the command waits until the sites and the agent connection work again. Don't run it while a backup of the server is running, because Docker can fail to stop containers when the disk is busy.
+
+```
+sudo tactical_update 1.6.1      install this release
+sudo tactical_update --check    only test the sites and containers
+sudo tactical_update --undo     go back to before the last update
+```
+
+`--undo` also puts the databases back, so everything that changed since the update is lost. The last 5 updates are kept in tactical-rmm/previous.
+
+# Switching an older install
+Older installs have one changed docker-compose.yml, and a `tactical_update` function in .bashrc that no longer works. To switch, without reinstalling:
+
+```
+sudo wget -O /usr/local/bin/trmm-backup https://raw.githubusercontent.com/falco1717/tactical-rmm-saltbox/main/backup/trmm-backup.sh
+sudo wget -O /usr/local/bin/tactical_update https://raw.githubusercontent.com/falco1717/tactical-rmm-saltbox/main/tactical-rmm/tactical-update.sh
+sudo chmod 755 /usr/local/bin/trmm-backup /usr/local/bin/tactical_update
+sudo TACTICAL_DIR=/path/to/tactical-rmm-saltbox/tactical-rmm /usr/local/bin/tactical_update
+```
+
+Leave out TACTICAL_DIR if the folder is /opt/tacticalrmm/tactical-rmm-saltbox/tactical-rmm. The data stays where it is, and `--undo` brings the old file back. Then:
+
+* Remove the `tactical_update` function from ~/.bashrc, because it is used instead of the new command.
+* In /opt/tactical-rmm/mesh_data/config.json, set `tlsOffload` to the address of nginx, 172.50.0.200, and restart trmm-meshcentral. Older installs have dash.yourdomain.com there, and MeshCentral then logs the address of nginx for every visitor.
+* In /opt/traefik/rmm.yml, replace `certResolver: google` with `cfdns`, if your Saltbox has no resolver with the name google.
+
 # RustDesk encryption
 New installs use a real key pair, and the script prints the key to enter in the RustDesk clients. To see it again:
 
